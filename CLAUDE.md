@@ -1,0 +1,91 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A single Go binary that scans configured Slack channels (via the Slack web
+client in a real Chrome browser) for senior backend/distributed-systems job
+posts and forwards matches to Telegram. No servers, no database beyond a
+local SQLite file, no Slack API, no AI/LLM matching — see README.md for the
+full design rationale and known limitations before changing architecture.
+
+## Commands
+
+```bash
+go build -o slackjobalert .       # build
+go test ./...                     # run all tests
+go test ./internal/matcher/ -run TestScore -v   # run a single test
+```
+
+Runtime commands (require `.env` + `config.json`, see README.md for setup):
+
+```bash
+./slackjobalert login    # one-time: opens a real Chrome window for manual Slack login
+./slackjobalert scan     # one scan pass over all configured channels, then exit
+./slackjobalert daemon   # loops `scan` every SCAN_INTERVAL_SECONDS
+```
+
+There is no lint config in this repo; `go vet ./...` / `gofmt -l .` are the
+only checks available.
+
+## Architecture
+
+**Command flow** (`main.go`): `login`/`scan`/`daemon` all call
+`config.Load()` then drive the same `internal/` packages. `daemon` just loops
+`runOnce` (used by `scan` too) with panic recovery per cycle so one bad cycle
+never kills the process. `runOnce` is intentionally never-erroring: every
+failure (browser not running, one channel's extraction, a Telegram send) is
+logged and execution moves on to the next channel/cycle rather than aborting.
+
+**Browser model — the one non-obvious thing in this codebase**
+(`internal/scanner/scanner.go`): this tool never launches its own automated
+browser for scanning. `login` shells out to the **system** `google-chrome`
+binary directly (`LaunchManualChrome`) with `--remote-debugging-port`, *not*
+through Playwright's launcher — a Playwright-launched browser carries
+`navigator.webdriver=true`, which Google's OAuth blocks for Slack SSO logins.
+The user logs in manually in that real, visible window. `scan`/`daemon` then
+attach to that same already-running, already-authenticated Chrome process via
+CDP (`ConnectExisting` → `playwright.Chromium.ConnectOverCDP`), navigate it
+between channels, and read the DOM — they never own or close that browser
+context. This window must stay open between scans: relaunching a fresh
+browser process forces this Slack workspace's SSO to re-authenticate, even
+with a persisted profile dir, which is why the architecture is "one
+long-lived window" rather than "launch fresh each scan." Don't try to
+simplify this back to a normal Playwright-launched browser without re-reading
+README.md ("How it works" / "Known limitations") first.
+
+**DOM extraction** (`extractJS` in `scanner.go`): tries three selector tiers
+in order of specificity (`data-qa="message_container"` → class-based
+`c-message_kit__background` → generic `role="listitem"`) because Slack's web
+client has shipped multiple DOM generations. Falls back tier by tier rather
+than failing outright; if a channel still comes back signed-out or empty, a
+full-page screenshot is saved to `artifacts/` for debugging instead of just
+logging an error.
+
+**Dedup** (`internal/store`): each message is fingerprinted — Slack's own
+message timestamp if extracted, else a hash of channel+normalized text — and
+upserted into a `seen_messages` SQLite row with a `notified` flag. A message
+is only re-evaluated on a later scan if `notified` is still 0, which happens
+specifically when a Telegram send failed (so outages self-heal next cycle);
+non-matches are marked `notified=1` immediately so they're never rescored.
+
+**Matching** (`internal/matcher`): plain substring keyword scoring, no
+fuzzing/AI. Any negative-keyword hit vetoes a match outright regardless of
+positive hits; otherwise it matches once positive hit count reaches
+`match_threshold` from `config.json`.
+
+**Config** (`internal/config`): `.env`-style file parsed manually (not a
+library) into process env vars, real env vars always take precedence over the
+file. `config.json` (or `$SLACKJOBS_CONFIG`) holds channels + keyword lists
+and is validated (non-empty channels, names/URLs present) before any command
+runs.
+
+## Constraints carried over from the original design brief
+
+This project was deliberately built to optimize for a working MVP over
+completeness or elegance. When asked to extend it, default to the
+simplest/most robust option and avoid scope creep in these directions unless
+explicitly asked: Docker/Kubernetes/microservices, Redis/RabbitMQ/Postgres,
+cloud deployment, any web UI, the official Slack API, AI/LLM/embeddings-based
+matching. Outbound Telegram only (no bot commands/webhooks/polling).

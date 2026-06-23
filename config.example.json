@@ -1,0 +1,27 @@
+{
+  "channels": [
+    {
+      "name": "jobs-backend",
+      "url": "https://app.slack.com/client/TXXXXXXXX/CXXXXXXXX"
+    }
+  ],
+  "positive_keywords": [
+    "golang",
+    "go engineer",
+    "backend engineer",
+    "distributed systems",
+    "kubernetes",
+    "platform engineer",
+    "remote",
+    "contractor",
+    "staff engineer",
+    "senior engineer"
+  ],
+  "negative_keywords": [
+    "internship",
+    "junior",
+    "unpaid",
+    "trainee"
+  ],
+  "match_threshold": 1
+}

@@ -1,0 +1,7 @@
+/slackjobalert
+.env
+config.json
+data/
+profile/
+artifacts/
+logs/
