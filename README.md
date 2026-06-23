@@ -52,10 +52,11 @@ Edit `config.json` — start with **one channel**:
 ```json
 {
   "channels": [
-    { "name": "jobs-backend", "url": "https://app.slack.com/client/TXXXXXXXX/CXXXXXXXX" }
+    { "name": "jobs-backend", "url": "https://app.slack.com/client/TXXXXXXXX/CXXXXXXXX", "workspace": "your-workspace-name" }
   ],
   "positive_keywords": ["golang", "backend engineer", "remote", "..."],
   "negative_keywords": ["internship", "junior", "unpaid", "trainee"],
+  "location_exclude_keywords": ["us citizens only", "uk based", "est timezone"],
   "match_threshold": 1
 }
 ```
@@ -117,6 +118,22 @@ To keep it running across terminal sessions/reboots, use a process manager
 appropriate for your setup (`systemd --user`, `tmux`, `nohup ... &`, etc.) —
 intentionally left out of this MVP to keep the moving parts minimal.
 
+## Daily digest
+
+```bash
+./slackjobalert digest
+```
+
+Sends one Telegram message summarizing everything first seen *today*: how
+many new posts were scanned, how many matched and were sent, and a breakdown
+of why the rest were excluded — specifically separating posts excluded for
+being **location-locked** (e.g. "US citizens only") from other exclusions
+(junior/intern/unpaid) and from posts that just didn't hit enough positive
+keywords. Location-locked posts are listed individually (channel + preview)
+so you can review what's being filtered out for that reason specifically.
+Not scheduled automatically — run it manually, or wire it into `cron`/a
+`systemd` timer alongside however you're already running `daemon`.
+
 ## Configuration reference
 
 | Variable | Purpose |
@@ -129,10 +146,14 @@ intentionally left out of this MVP to keep the moving parts minimal.
 | `DRY_RUN` | `true` to log matches instead of sending them |
 | `ANTHROPIC_API_KEY` | Optional. Summarizes matched posts (role/location/salary/notable) via Claude Haiku before sending. Unset = raw message text. |
 
-`config.json`: `channels` (name + explicit Slack URL — no auto-discovery),
-`positive_keywords`, `negative_keywords` (any hit here vetoes a match
-outright, regardless of positive hits), `match_threshold` (minimum positive
-keyword hits required).
+`config.json`: `channels` (name + explicit Slack URL + optional `workspace`
+label, shown as its own line in the Telegram alert — useful once you're
+monitoring channels across more than one Slack workspace; no
+auto-discovery), `positive_keywords`, `negative_keywords` (any hit here
+vetoes a match outright, regardless of positive hits),
+`location_exclude_keywords` (same veto behavior, tracked separately so the
+daily digest can report location-locked exclusions on their own line),
+`match_threshold` (minimum positive keyword hits required).
 
 ## Architecture
 

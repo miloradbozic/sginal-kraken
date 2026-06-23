@@ -10,15 +10,17 @@ import (
 )
 
 type Channel struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	Workspace string `json:"workspace"`
 }
 
 type FileConfig struct {
-	Channels         []Channel `json:"channels"`
-	PositiveKeywords []string  `json:"positive_keywords"`
-	NegativeKeywords []string  `json:"negative_keywords"`
-	MatchThreshold   int       `json:"match_threshold"`
+	Channels                []Channel `json:"channels"`
+	PositiveKeywords        []string  `json:"positive_keywords"`
+	NegativeKeywords        []string  `json:"negative_keywords"`
+	LocationExcludeKeywords []string  `json:"location_exclude_keywords"`
+	MatchThreshold          int       `json:"match_threshold"`
 }
 
 type Env struct {

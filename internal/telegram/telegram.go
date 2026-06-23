@@ -77,10 +77,14 @@ func (c *Client) post(endpoint string, form url.Values) error {
 // FormatAlert builds the message body sent to Telegram for a matched job
 // post. text is the full extracted message, truncated only as much as
 // needed to stay under Telegram's maxTelegramLen — not an arbitrary preview
-// cutoff.
-func FormatAlert(channel, text, ts string, keywords []string) string {
+// cutoff. workspace is shown on its own line and omitted entirely if empty,
+// since multiple configured channels can share a name across workspaces.
+func FormatAlert(workspace, channel, text, ts string, keywords []string) string {
 	var header strings.Builder
 	fmt.Fprintf(&header, "Job match in #%s\n", channel)
+	if workspace != "" {
+		fmt.Fprintf(&header, "Workspace: %s\n", workspace)
+	}
 	if t := formatTimestamp(ts); t != "" {
 		fmt.Fprintf(&header, "Time: %s\n", t)
 	}
@@ -89,12 +93,18 @@ func FormatAlert(channel, text, ts string, keywords []string) string {
 	}
 	header.WriteString("\n")
 
-	budget := maxTelegramLen - header.Len()
+	return header.String() + CapLength(text, header.Len())
+}
+
+// CapLength truncates text to fit Telegram's sendMessage limit, leaving
+// headerLen characters of budget for any prefix the caller will prepend.
+func CapLength(text string, headerLen int) string {
+	budget := maxTelegramLen - headerLen
 	body := strings.TrimSpace(text)
 	if r := []rune(body); len(r) > budget {
-		body = string(r[:budget-1]) + "…"
+		return string(r[:budget-1]) + "…"
 	}
-	return header.String() + body
+	return body
 }
 
 // formatTimestamp converts a Slack message timestamp ("<epoch>.<fraction>",

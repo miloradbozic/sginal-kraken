@@ -21,6 +21,18 @@ type Row struct {
 	Matched     bool
 }
 
+// Category records *why* a message ended up matched or excluded, so the
+// daily digest can break exclusions down (location-locked vs. other) instead
+// of just reporting a yes/no match.
+type Category string
+
+const (
+	CategoryMatched         Category = "matched"
+	CategoryLocationExclude Category = "location_excluded"
+	CategoryNegative        Category = "negative_excluded"
+	CategoryBelowThreshold  Category = "below_threshold"
+)
+
 func Open(path string) (*Store, error) {
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -44,7 +56,7 @@ func Open(path string) (*Store, error) {
 }
 
 func (s *Store) migrate() error {
-	_, err := s.db.Exec(`
+	if _, err := s.db.Exec(`
 CREATE TABLE IF NOT EXISTS seen_messages (
 	fingerprint TEXT PRIMARY KEY,
 	channel     TEXT NOT NULL,
@@ -54,8 +66,42 @@ CREATE TABLE IF NOT EXISTS seen_messages (
 	notified    INTEGER NOT NULL DEFAULT 0,
 	matched     INTEGER NOT NULL DEFAULT 0
 );
-`)
-	return err
+`); err != nil {
+		return err
+	}
+
+	hasCategory, err := s.hasColumn("seen_messages", "category")
+	if err != nil {
+		return err
+	}
+	if !hasCategory {
+		if _, err := s.db.Exec(`ALTER TABLE seen_messages ADD COLUMN category TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("adding category column: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) hasColumn(table, column string) (bool, error) {
+	rows, err := s.db.Query(fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return false, fmt.Errorf("reading table_info for %q: %w", table, err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return false, fmt.Errorf("scanning table_info for %q: %w", table, err)
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func (s *Store) Close() error {
@@ -101,14 +147,63 @@ func (s *Store) SeeMessage(fingerprint, channel, preview, ts string) (Row, error
 }
 
 // MarkHandled marks a message as fully processed so future scans skip it.
-// matched records whether it was a keyword match (for inspection/debugging),
-// notified=true means "don't try to act on this again".
-func (s *Store) MarkHandled(fingerprint string, matched bool) error {
+// category records why (matched, or which kind of exclusion) for the daily
+// digest; notified=true means "don't try to act on this again".
+func (s *Store) MarkHandled(fingerprint string, category Category) error {
 	_, err := s.db.Exec(
-		`UPDATE seen_messages SET notified = 1, matched = ? WHERE fingerprint = ?`,
-		boolToInt(matched), fingerprint,
+		`UPDATE seen_messages SET notified = 1, matched = ?, category = ? WHERE fingerprint = ?`,
+		boolToInt(category == CategoryMatched), string(category), fingerprint,
 	)
 	return err
+}
+
+// Digest summarizes every message first seen at or after since, broken down
+// by category, plus the channel+preview of every location-excluded message
+// so the user can review what's being filtered out for that reason.
+type Digest struct {
+	Total            int
+	Matched          int
+	LocationExcluded int
+	NegativeExcluded int
+	BelowThreshold   int
+	LocationPosts    []DigestPost
+}
+
+type DigestPost struct {
+	Channel string
+	Preview string
+}
+
+func (s *Store) Digest(since time.Time) (Digest, error) {
+	rows, err := s.db.Query(
+		`SELECT channel, preview, category FROM seen_messages WHERE first_seen >= ?`,
+		since.UTC().Format(time.RFC3339),
+	)
+	if err != nil {
+		return Digest{}, fmt.Errorf("querying digest: %w", err)
+	}
+	defer rows.Close()
+
+	var d Digest
+	for rows.Next() {
+		var channel, preview, category string
+		if err := rows.Scan(&channel, &preview, &category); err != nil {
+			return Digest{}, fmt.Errorf("scanning digest row: %w", err)
+		}
+		d.Total++
+		switch Category(category) {
+		case CategoryMatched:
+			d.Matched++
+		case CategoryLocationExclude:
+			d.LocationExcluded++
+			d.LocationPosts = append(d.LocationPosts, DigestPost{Channel: channel, Preview: preview})
+		case CategoryNegative:
+			d.NegativeExcluded++
+		case CategoryBelowThreshold:
+			d.BelowThreshold++
+		}
+	}
+	return d, rows.Err()
 }
 
 func boolToInt(b bool) int {

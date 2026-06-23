@@ -2,7 +2,8 @@
   "channels": [
     {
       "name": "jobs-backend",
-      "url": "https://app.slack.com/client/TXXXXXXXX/CXXXXXXXX"
+      "url": "https://app.slack.com/client/TXXXXXXXX/CXXXXXXXX",
+      "workspace": "your-workspace-name"
     }
   ],
   "positive_keywords": [
@@ -22,6 +23,20 @@
     "junior",
     "unpaid",
     "trainee"
+  ],
+  "location_exclude_keywords": [
+    "must be based in the us",
+    "must be located in the united states",
+    "us citizens only",
+    "authorized to work in the us",
+    "us work authorization required",
+    "based in the uk",
+    "uk based",
+    "right to work in the uk",
+    "est timezone",
+    "est hours",
+    "pst timezone",
+    "pst hours"
   ],
   "match_threshold": 1
 }

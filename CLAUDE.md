@@ -27,6 +27,7 @@ Runtime commands (require `.env` + `config.json`, see README.md for setup):
 ./slackjobalert login    # one-time: opens a real Chrome window for manual Slack login
 ./slackjobalert scan     # one scan pass over all configured channels, then exit
 ./slackjobalert daemon   # loops `scan` every SCAN_INTERVAL_SECONDS
+./slackjobalert digest   # one Telegram message: today's scanned/matched/excluded counts
 ```
 
 There is no lint config in this repo; `go vet ./...` / `gofmt -l .` are the
@@ -74,15 +75,31 @@ specifically when a Telegram send failed (so outages self-heal next cycle);
 non-matches are marked `notified=1` immediately so they're never rescored.
 
 **Matching** (`internal/matcher`): plain substring keyword scoring, no
-fuzzing/AI. Any negative-keyword hit vetoes a match outright regardless of
-positive hits; otherwise it matches once positive hit count reaches
+fuzzing/AI. A hit in *either* `negative_keywords` or
+`location_exclude_keywords` vetoes a match outright regardless of positive
+hits — they're tracked as separate fields on `matcher.Result`
+(`Negative`/`LocationExclude`) purely so callers can report *why* a message
+was excluded; otherwise it matches once positive hit count reaches
 `match_threshold` from `config.json`.
 
 **Config** (`internal/config`): `.env`-style file parsed manually (not a
 library) into process env vars, real env vars always take precedence over the
-file. `config.json` (or `$SLACKJOBS_CONFIG`) holds channels + keyword lists
-and is validated (non-empty channels, names/URLs present) before any command
-runs.
+file. `config.json` (or `$SLACKJOBS_CONFIG`) holds channels (each with an
+optional `workspace` label, surfaced as its own line in Telegram alerts) +
+keyword lists and is validated (non-empty channels, names/URLs present)
+before any command runs.
+
+**Categorized dedup + digest** (`internal/store`): every `seen_messages` row
+carries a `category` column (`matched` / `location_excluded` /
+`negative_excluded` / `below_threshold`), set when `MarkHandled` is called.
+`Store.Digest(since)` aggregates rows by category for `cmdDigest` in
+`main.go` — the `digest` subcommand sends one Telegram message summarizing
+today's counts plus a list of every location-excluded post (channel +
+preview) so the user can review what's being filtered out specifically for
+location reasons. `category` was added via an `ALTER TABLE` in `migrate()`
+(checked with `PRAGMA table_info` first, since SQLite's `ADD COLUMN` isn't
+idempotent) — rows written before this existed keep `category=''` and are
+counted in a digest's total but not in any specific bucket.
 
 **Summarization** (`internal/summarizer`): only runs on messages that already
 passed `matcher.Score` — never used for matching/ranking itself. If
