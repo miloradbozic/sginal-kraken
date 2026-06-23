@@ -6,9 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
+
+// maxTelegramLen is the Bot API's limit on a sendMessage text body.
+const maxTelegramLen = 4096
 
 type Client struct {
 	BotToken string
@@ -70,17 +74,39 @@ func (c *Client) post(endpoint string, form url.Values) error {
 	return nil
 }
 
-// FormatAlert builds the message body sent to Telegram for a matched job post.
-func FormatAlert(channel, preview, ts string, keywords []string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Job match in #%s\n", channel)
-	if ts != "" {
-		fmt.Fprintf(&b, "Time: %s\n", ts)
+// FormatAlert builds the message body sent to Telegram for a matched job
+// post. text is the full extracted message, truncated only as much as
+// needed to stay under Telegram's maxTelegramLen — not an arbitrary preview
+// cutoff.
+func FormatAlert(channel, text, ts string, keywords []string) string {
+	var header strings.Builder
+	fmt.Fprintf(&header, "Job match in #%s\n", channel)
+	if t := formatTimestamp(ts); t != "" {
+		fmt.Fprintf(&header, "Time: %s\n", t)
 	}
 	if len(keywords) > 0 {
-		fmt.Fprintf(&b, "Matched: %s\n", strings.Join(keywords, ", "))
+		fmt.Fprintf(&header, "Matched: %s\n", strings.Join(keywords, ", "))
 	}
-	b.WriteString("\n")
-	b.WriteString(preview)
-	return b.String()
+	header.WriteString("\n")
+
+	budget := maxTelegramLen - header.Len()
+	body := strings.TrimSpace(text)
+	if r := []rune(body); len(r) > budget {
+		body = string(r[:budget-1]) + "…"
+	}
+	return header.String() + body
+}
+
+// formatTimestamp converts a Slack message timestamp ("<epoch>.<fraction>",
+// e.g. "1750701234.123456") into a human-readable UTC time. Returns "" if ts
+// is empty or not parseable, so callers can omit the "Time:" line entirely.
+func formatTimestamp(ts string) string {
+	if ts == "" {
+		return ""
+	}
+	sec, err := strconv.ParseFloat(ts, 64)
+	if err != nil {
+		return ""
+	}
+	return time.Unix(int64(sec), 0).UTC().Format("2006-01-02 15:04 MST")
 }

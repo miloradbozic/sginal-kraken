@@ -9,6 +9,9 @@ client in a real Chrome browser) for senior backend/distributed-systems job
 posts and forwards matches to Telegram. No servers, no database beyond a
 local SQLite file, no Slack API, no AI/LLM matching — see README.md for the
 full design rationale and known limitations before changing architecture.
+One deliberate exception: an already-matched post is optionally summarized
+via Claude Haiku before sending (see Summarization below) — matching itself
+stays pure keyword rules.
 
 ## Commands
 
@@ -81,6 +84,15 @@ file. `config.json` (or `$SLACKJOBS_CONFIG`) holds channels + keyword lists
 and is validated (non-empty channels, names/URLs present) before any command
 runs.
 
+**Summarization** (`internal/summarizer`): only runs on messages that already
+passed `matcher.Score` — never used for matching/ranking itself. If
+`ANTHROPIC_API_KEY` is unset, `runOnce` skips creating a `summarizer.Client`
+entirely and the raw (length-capped) message text is sent instead; a failed
+API call falls back the same way per-message rather than dropping the alert.
+Uses the official `anthropic-sdk-go`, Claude Haiku (`claude-haiku-4-5-20251001`)
+— cheap/fast is the right call here since volume is bounded by "messages that
+already matched keywords," not "every scanned message."
+
 ## Constraints carried over from the original design brief
 
 This project was deliberately built to optimize for a working MVP over
@@ -88,4 +100,8 @@ completeness or elegance. When asked to extend it, default to the
 simplest/most robust option and avoid scope creep in these directions unless
 explicitly asked: Docker/Kubernetes/microservices, Redis/RabbitMQ/Postgres,
 cloud deployment, any web UI, the official Slack API, AI/LLM/embeddings-based
-matching. Outbound Telegram only (no bot commands/webhooks/polling).
+*matching*. Outbound Telegram only (no bot commands/webhooks/polling). The
+original brief also banned AI/LLM use project-wide; that was deliberately
+relaxed once, narrowly, for post-match summarization only (see Summarization
+above) — don't read that as an opening to add AI elsewhere (ranking, semantic
+search, auto-replies) without the same explicit user sign-off.

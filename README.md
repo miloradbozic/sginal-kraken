@@ -127,6 +127,7 @@ intentionally left out of this MVP to keep the moving parts minimal.
 | `PLAYWRIGHT_DEBUG_PORT` | Chrome remote-debugging port `login` opens and `scan`/`daemon` attach to |
 | `SCAN_INTERVAL_SECONDS` | Daemon loop interval |
 | `DRY_RUN` | `true` to log matches instead of sending them |
+| `ANTHROPIC_API_KEY` | Optional. Summarizes matched posts (role/location/salary/notable) via Claude Haiku before sending. Unset = raw message text. |
 
 `config.json`: `channels` (name + explicit Slack URL — no auto-discovery),
 `positive_keywords`, `negative_keywords` (any hit here vetoes a match
@@ -141,6 +142,7 @@ internal/config    .env + config.json loading/validation
 internal/scanner   Playwright browser control + defensive DOM extraction
 internal/matcher   keyword scoring (no AI/LLM — plain substring rules)
 internal/store     SQLite dedup (fingerprint -> seen/matched/notified)
+internal/summarizer Claude Haiku call, matched posts only — raw text -> role/location/salary/notable (optional, needs ANTHROPIC_API_KEY)
 internal/telegram  Bot API sendMessage, plain text, one retry
 ```
 

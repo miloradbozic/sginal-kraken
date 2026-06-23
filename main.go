@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"slackjobalert/internal/matcher"
 	"slackjobalert/internal/scanner"
 	"slackjobalert/internal/store"
+	"slackjobalert/internal/summarizer"
 	"slackjobalert/internal/telegram"
 )
 
@@ -207,6 +209,13 @@ func runOnce(cfg *config.Config, logger *slog.Logger) {
 		logger.Info("DRY_RUN enabled: matches will be logged, not sent to Telegram")
 	}
 
+	var summ *summarizer.Client
+	if cfg.AnthropicAPIKey != "" {
+		summ = summarizer.New(cfg.AnthropicAPIKey)
+	} else {
+		logger.Info("ANTHROPIC_API_KEY not set: alerts will include raw message text instead of a summary")
+	}
+
 	if !scanner.DebugPortAlive(cfg.DebugPort) {
 		logger.Error("chrome isn't running with the debug port open; run `slackjobalert login` and keep that window open", "port", cfg.DebugPort)
 		return
@@ -241,12 +250,12 @@ func runOnce(cfg *config.Config, logger *slog.Logger) {
 		}
 		logger.Info("messages extracted", "channel", ch.Name, "count", len(result.Messages), "selector_tier", result.Tier)
 
-		newCount, matchedCount, sentCount, failedCount := processMessages(db, tg, cfg, ch.Name, result.Messages, logger)
+		newCount, matchedCount, sentCount, failedCount := processMessages(db, tg, summ, cfg, ch.Name, result.Messages, logger)
 		logger.Info("channel scan complete", "channel", ch.Name, "new_messages", newCount, "matched", matchedCount, "sent", sentCount, "send_failed", failedCount)
 	}
 }
 
-func processMessages(db *store.Store, tg *telegram.Client, cfg *config.Config, channelName string, messages []scanner.RawMessage, logger *slog.Logger) (newCount, matchedCount, sentCount, failedCount int) {
+func processMessages(db *store.Store, tg *telegram.Client, summ *summarizer.Client, cfg *config.Config, channelName string, messages []scanner.RawMessage, logger *slog.Logger) (newCount, matchedCount, sentCount, failedCount int) {
 	for _, m := range messages {
 		fp := store.Fingerprint(channelName, m.Ts, m.Text)
 		row, err := db.SeeMessage(fp, channelName, preview(m.Text), m.Ts)
@@ -268,8 +277,20 @@ func processMessages(db *store.Store, tg *telegram.Client, cfg *config.Config, c
 		}
 		matchedCount++
 
+		body := m.Text
+		if summ != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			summary, err := summ.Summarize(ctx, m.Text)
+			cancel()
+			if err != nil {
+				logger.Warn("summarization failed, sending raw message text instead", "channel", channelName, "error", err)
+			} else {
+				body = summary
+			}
+		}
+
 		if cfg.DryRun {
-			logger.Info("[DRY RUN] would send telegram alert", "channel", channelName, "keywords", res.Positive, "preview", preview(m.Text))
+			logger.Info("[DRY RUN] would send telegram alert", "channel", channelName, "keywords", res.Positive, "preview", preview(body))
 			sentCount++
 			if err := db.MarkHandled(fp, true); err != nil {
 				logger.Error("failed to mark dry-run message handled", "error", err)
@@ -277,7 +298,7 @@ func processMessages(db *store.Store, tg *telegram.Client, cfg *config.Config, c
 			continue
 		}
 
-		text := telegram.FormatAlert(channelName, preview(m.Text), m.Ts, res.Positive)
+		text := telegram.FormatAlert(channelName, body, m.Ts, res.Positive)
 		if err := tg.Send(text); err != nil {
 			logger.Error("telegram send failed; will retry on next scan", "channel", channelName, "error", err)
 			failedCount++

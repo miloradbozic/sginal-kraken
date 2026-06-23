@@ -28,6 +28,7 @@ type Env struct {
 	ScanIntervalSeconds  int
 	DebugPort            int
 	DryRun               bool
+	AnthropicAPIKey      string
 }
 
 type Config struct {
@@ -76,6 +77,7 @@ func loadEnv() Env {
 		ScanIntervalSeconds:  getIntOr("SCAN_INTERVAL_SECONDS", 120),
 		DebugPort:            getIntOr("PLAYWRIGHT_DEBUG_PORT", 9222),
 		DryRun:               getBoolOr("DRY_RUN", false),
+		AnthropicAPIKey:      os.Getenv("ANTHROPIC_API_KEY"),
 	}
 	return e
 }
